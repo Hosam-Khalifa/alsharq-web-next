@@ -37,6 +37,18 @@ Open [http://localhost:3000/ar](http://localhost:3000/ar) or [http://localhost:3
 
 See [`.env.example`](.env.example). Do not commit real secrets.
 
+### Quote requests and the CRM
+
+The quote form uses a mock service unless both server-only values are set, then rebuilt:
+
+| Variable | Purpose |
+|----------|---------|
+| `CRM_LINK_URL` | Public address of the CRM |
+| `CRM_LINK_SECRET` | Shared secret, same value as `WEBSITE_LINK_SECRET` in the CRM. Never use a `NEXT_PUBLIC_` name |
+| `TRIAL_SITE` | `true` shows the trial notice and adds `noindex`. Vercel previews do this automatically |
+
+When linked, the CRM issues the request number, file selection is replaced by a note, and a failed delivery is shown as an error. The contact form is not linked.
+
 ## How to add a page
 
 1. Add route path to [`src/config/routes.ts`](src/config/routes.ts) and `staticPaths` if static.

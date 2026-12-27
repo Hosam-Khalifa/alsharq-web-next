@@ -5,9 +5,13 @@ import { routing } from "@/i18n/routing";
 import { getDirection } from "@/lib/i18n/locale-utils";
 import { ThemeProvider } from "@/providers/theme-provider";
 import { Header } from "@/components/layout/header/header";
+import { TrialNotice } from "@/components/layout/trial-notice";
 import { Footer } from "@/components/layout/footer/footer";
 import { FloatingWhatsApp } from "@/components/layout/floating-whatsapp/floating-whatsapp";
-import { getOrganizationSchema, getLocalBusinessSchema } from "@/lib/metadata/generate-page-metadata";
+import {
+  getOrganizationSchema,
+  getLocalBusinessSchema,
+} from "@/lib/metadata/generate-page-metadata";
 import { JsonLd } from "@/components/shared/json-ld/json-ld";
 import type { Locale } from "@/types";
 import "../globals.css";
@@ -45,6 +49,7 @@ export default async function LocaleLayout({ children, params }: LocaleLayoutPro
             >
               {t("skipToContent")}
             </a>
+            <TrialNotice locale={locale as Locale} />
             <Header locale={locale as Locale} />
             <main id="main-content" className="flex-1">
               {children}
