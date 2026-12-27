@@ -1,4 +1,5 @@
 import type { QuoteRequestPayload, QuoteRequestType } from "@/types";
+import { CrmQuoteService } from "./crm-quote-service";
 
 export interface QuoteSubmissionResult {
   success: boolean;
@@ -7,7 +8,9 @@ export interface QuoteSubmissionResult {
 }
 
 export interface QuoteSubmissionService {
-  submitQuote(data: QuoteRequestPayload): Promise<QuoteSubmissionResult>;
+  /** The same key means the same request: a repeated send must not create a second one. */
+  submitQuote(data: QuoteRequestPayload, idempotencyKey: string): Promise<QuoteSubmissionResult>;
+  wake?(): Promise<void>;
 }
 
 function generateReferenceNumber(): string {
@@ -67,4 +70,13 @@ export class MockQuoteService implements QuoteSubmissionService {
   }
 }
 
-export const quoteService: QuoteSubmissionService = new MockQuoteService();
+function createQuoteService(): QuoteSubmissionService {
+  const url = process.env.CRM_LINK_URL?.trim();
+  const secret = process.env.CRM_LINK_SECRET?.trim();
+  if (!url && !secret) return new MockQuoteService();
+  // Half a configuration must fail loudly instead of falling back to a made-up reference.
+  if (!url || !secret) throw new Error("Set both CRM_LINK_URL and CRM_LINK_SECRET.");
+  return new CrmQuoteService(new URL(url).origin, secret);
+}
+
+export const quoteService = createQuoteService();

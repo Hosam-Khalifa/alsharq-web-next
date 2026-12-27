@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
+import { crmLinked } from "@/config/crm-link";
 import {
   createDefaultQuoteWizardValues,
   createEmptyBoardItem,
@@ -34,6 +35,11 @@ function parseCategoryParam(value: string | null): QuoteCategory | null {
   return null;
 }
 
+function createSubmissionKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function QuoteWizard() {
   const t = useTranslations("quote");
   const locale = useLocale() as Locale;
@@ -45,6 +51,9 @@ export function QuoteWizard() {
 
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [submittingSlowly, setSubmittingSlowly] = useState(false);
+  /** One key per distinct request. Sending the same answers again reuses it. */
+  const submission = useRef({ body: "", key: "" });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successSummary, setSuccessSummary] = useState<QuoteWhatsAppSummary | null>(null);
   const [draftReady, setDraftReady] = useState(false);
@@ -136,6 +145,30 @@ export function QuoteWizard() {
     setDraftReady(true);
   }, [categoryParam, defaults, locale, productParam, reset, skipToCustomer]);
 
+  useEffect(() => {
+    if (crmLinked) void fetch("/api/quote", { cache: "no-store" }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!submitting) return;
+    const timer = window.setTimeout(() => setSubmittingSlowly(true), 6000);
+    return () => {
+      window.clearTimeout(timer);
+      setSubmittingSlowly(false);
+    };
+  }, [submitting]);
+
+  // Steps differ in height, so without this the visitor lands on the footer after a change.
+  const topRef = useRef<HTMLDivElement>(null);
+  const view = successSummary ? "success" : step;
+  const lastView = useRef<typeof view | null>(null);
+  useEffect(() => {
+    if (!draftReady || lastView.current === view) return;
+    // The first view keeps the page where it opened.
+    if (lastView.current !== null) topRef.current?.scrollIntoView({ block: "start" });
+    lastView.current = view;
+  }, [draftReady, view]);
+
   const values = watch();
   const selectedCategories = watch("selectedCategories");
 
@@ -209,15 +242,22 @@ export function QuoteWizard() {
     setSubmitting(true);
     try {
       const payload = getValues();
+      const body = JSON.stringify({
+        ...payload,
+        doors: payload.selectedCategories.includes("doors") ? payload.doors : [],
+        boards: payload.selectedCategories.includes("boards") ? payload.boards : [],
+        locale,
+      });
+      if (submission.current.body !== body) {
+        submission.current = { body, key: createSubmissionKey() };
+      }
       const response = await fetch("/api/quote", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          doors: payload.selectedCategories.includes("doors") ? payload.doors : [],
-          boards: payload.selectedCategories.includes("boards") ? payload.boards : [],
-          locale,
-        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": submission.current.key,
+        },
+        body,
       });
       const result = (await response.json()) as {
         success?: boolean;
@@ -226,10 +266,11 @@ export function QuoteWizard() {
       };
 
       if (!response.ok || !result.success || !result.referenceNumber) {
-        setSubmitError(result.error || t("errorMessage"));
+        setSubmitError(result.error === "rejected" ? t("errorRejected") : t("errorMessage"));
         return;
       }
 
+      submission.current = { body: "", key: "" };
       const submitted = getValues();
       clearQuoteDraft();
       setSuccessSummary({
@@ -261,11 +302,15 @@ export function QuoteWizard() {
   };
 
   if (successSummary) {
-    return <SuccessState summary={successSummary} onNewRequest={startNewRequest} />;
+    return (
+      <div ref={topRef} className="scroll-mt-24">
+        <SuccessState summary={successSummary} onNewRequest={startNewRequest} />
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-8">
+    <div ref={topRef} className="scroll-mt-24 space-y-8">
       <StepProgress steps={steps} currentStep={step} ariaLabel={t("progressAria")} />
 
       <form
@@ -300,9 +345,7 @@ export function QuoteWizard() {
           />
         ) : null}
 
-        {step === 1 ? (
-          <StepCustomer register={register} watch={watch} errors={errors} />
-        ) : null}
+        {step === 1 ? <StepCustomer register={register} watch={watch} errors={errors} /> : null}
 
         {step === 2 ? (
           <div className="space-y-6">
@@ -336,15 +379,23 @@ export function QuoteWizard() {
         {step === 3 ? (
           <fieldset>
             <legend className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-              {t("stepAttachmentsTitle")}
+              {crmLinked ? t("steps.attachments") : t("stepAttachmentsTitle")}
             </legend>
-            <p className="mt-2 text-sm text-muted-foreground">{t("stepAttachmentsSubtitle")}</p>
-            <div className="mt-8">
-              <FileDropzone
-                files={values.attachments}
-                onChange={(files) => setValue("attachments", files, { shouldDirty: true })}
-              />
-            </div>
+            {crmLinked ? (
+              <p className="mt-4 rounded-xl border border-border bg-surface-muted/50 p-4 text-sm leading-relaxed text-foreground">
+                {t("attachmentsLater")}
+              </p>
+            ) : (
+              <>
+                <p className="mt-2 text-sm text-muted-foreground">{t("stepAttachmentsSubtitle")}</p>
+                <div className="mt-8">
+                  <FileDropzone
+                    files={values.attachments}
+                    onChange={(files) => setValue("attachments", files, { shouldDirty: true })}
+                  />
+                </div>
+              </>
+            )}
           </fieldset>
         ) : null}
 
@@ -363,6 +414,12 @@ export function QuoteWizard() {
         {submitError ? (
           <p className="mt-6 text-sm text-destructive" role="alert">
             {submitError}
+          </p>
+        ) : null}
+
+        {submittingSlowly ? (
+          <p className="mt-6 text-sm text-muted-foreground" role="status">
+            {t("submittingSlowly")}
           </p>
         ) : null}
 

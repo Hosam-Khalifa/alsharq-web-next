@@ -3,6 +3,17 @@ import { quoteWizardSchema } from "@/lib/validation/quote-wizard-schema";
 import { quoteService } from "@/services/quote-service";
 import type { QuoteRequestType } from "@/types";
 
+/** Long enough for a sleeping trial CRM to wake up. */
+export const maxDuration = 120;
+
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{16,128}$/;
+
+/** Called when the form opens, so a sleeping CRM is awake by the time it is submitted. */
+export async function GET() {
+  await quoteService.wake?.();
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
 function resolveRequestType(categories: Array<"doors" | "boards">): QuoteRequestType {
   const hasDoors = categories.includes("doors");
   const hasBoards = categories.includes("boards");
@@ -16,7 +27,8 @@ export async function POST(request: Request) {
     const body = await request.json();
     const parsed = quoteWizardSchema.safeParse(body);
 
-    if (!parsed.success) {
+    // The schema coerces, so check the real value: consent must be an explicit true.
+    if (!parsed.success || body.privacyAccepted !== true) {
       return NextResponse.json({ success: false, error: "Validation failed" }, { status: 400 });
     }
 
@@ -28,12 +40,16 @@ export async function POST(request: Request) {
       submittedAt: new Date().toISOString(),
     };
 
-    const result = await quoteService.submitQuote(payload);
+    const sentKey = request.headers.get("idempotency-key") ?? "";
+    const result = await quoteService.submitQuote(
+      payload,
+      IDEMPOTENCY_KEY.test(sentKey) ? sentKey : crypto.randomUUID(),
+    );
 
     if (!result.success) {
       return NextResponse.json(
         { success: false, error: result.error ?? "Submission failed" },
-        { status: 400 },
+        { status: result.error === "unavailable" ? 503 : 400 },
       );
     }
 
